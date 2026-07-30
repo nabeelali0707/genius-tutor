@@ -1,0 +1,3 @@
+{
+    "mermaid_code": "mindmap\n  root((Blockchain Sharding))\n    What is it?\n      Splits blockchain into shards\n      Each shard processes separately\n    Benefits\n      Faster transactions\n      More scalability\n      Parallel processing\n    Challenges\n      Cross-shard communication\n      Security concerns\n    Real-world example\n      Ethereum 2.0"
+}

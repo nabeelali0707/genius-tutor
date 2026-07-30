@@ -1,0 +1,8 @@
+{
+    "verses": [
+        {"speaker": "Pro Sharding", "lyrics": "Yo, listen up, I'm here to slay / Sharding's the future, it's paving the way / Split the chain into pieces, that's the master plan / Parallel processing, that's a billion transactions, man!"},
+        {"speaker": "Anti Sharding", "lyrics": "Hold up, hold up, you're moving too fast / Security's the issue, it's not built to last / Fewer nodes per shard, that's a hacker's delight / One 51% attack and you're out of the fight!"},
+        {"speaker": "Pro Sharding", "lyrics": "Beacon chain coordinates, that's the solution, see? / Cross-shard communication brings integrity / Ethereum 2.0 is proof in the making / Sharding's not a dream, it's a reality we're baking!"},
+        {"speaker": "Anti Sharding", "lyrics": "Complexity is killer, it's a nightmare to code / Smart contract bugs, your funds might explode / Keep it simple, that's the OG creed / Single chain, safe and sound, that's all we need!"}
+    ]
+}

@@ -1,0 +1,10 @@
+{
+    "dialogue": [
+        {"role": "teacher", "content": "What happens when a single road gets too crowded with cars?"},
+        {"role": "student", "content": "Traffic jams. Things slow down."},
+        {"role": "teacher", "content": "Exactly. Now imagine a blockchain as that road, and transactions as cars. How could we reduce the jam?"},
+        {"role": "student", "content": "Maybe build more roads?"},
+        {"role": "teacher", "content": "That's exactly what sharding does. It splits the blockchain into many 'shards', each like a separate lane. Can you see why that helps?"},
+        {"role": "student", "content": "Yes! More lanes mean more cars can go at the same time without waiting."}
+    ]
+}
