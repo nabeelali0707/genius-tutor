@@ -14,7 +14,7 @@ Nodes therefore never raise — a request always ends with a usable response.
 import json
 import logging
 import re
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 
 from models.schemas import (
     Eli5Data,
@@ -50,32 +50,144 @@ def _strip_code_fences(text: str) -> str:
     return _CODE_FENCE_RE.sub("", text.strip()).strip()
 
 
+def _escape_control_chars_in_strings(text: str) -> str:
+    """
+    Escape raw control characters that appear *inside* JSON string literals.
+
+    Models routinely lay verse or dialogue out over several lines, e.g.
+    `{"lyrics": "first bar,\\nsecond bar"}` written with a literal newline —
+    which `json.loads` rejects. Escaping only the characters inside strings
+    repairs that without touching the surrounding structure.
+    """
+    escapes = {"\n": "\\n", "\r": "\\r", "\t": "\\t"}
+    out: list[str] = []
+    in_string = False
+    after_backslash = False
+
+    for char in text:
+        if not in_string:
+            if char == '"':
+                in_string = True
+            out.append(char)
+            continue
+
+        if after_backslash:  # already-escaped char passes through untouched
+            out.append(char)
+            after_backslash = False
+        elif char == "\\":
+            out.append(char)
+            after_backslash = True
+        elif char == '"':
+            out.append(char)
+            in_string = False
+        else:
+            out.append(escapes.get(char, char))
+
+    return "".join(out)
+
+
+def _close_truncated_json(text: str) -> Optional[str]:
+    """
+    Salvage a JSON structure that was cut off mid-way by the token limit.
+
+    Walks the text tracking bracket depth (ignoring brackets inside strings),
+    trims back to the last *completed* element, and appends the closers still
+    outstanding. `[{a},{b},{tru` becomes `[{a},{b}]`. Returns None when the text
+    is already balanced or nothing complete was found.
+    """
+    stack: list[str] = []
+    in_string = False
+    after_backslash = False
+    last_complete: Optional[int] = None
+    last_stack: list[str] = []
+
+    for index, char in enumerate(text):
+        if in_string:
+            if after_backslash:
+                after_backslash = False
+            elif char == "\\":
+                after_backslash = True
+            elif char == '"':
+                in_string = False
+            continue
+
+        if char == '"':
+            in_string = True
+        elif char in "[{":
+            stack.append(char)
+        elif char in "]}":
+            if not stack:
+                return None
+            stack.pop()
+            if stack:  # completed an element nested inside the root container
+                last_complete = index + 1
+                # Only the containers still open at this point need closing —
+                # using the final stack would double-close the trimmed tail.
+                last_stack = list(stack)
+
+    if not stack or last_complete is None:
+        return None
+
+    closers = "".join("]" if char == "[" else "}" for char in reversed(last_stack))
+    return text[:last_complete] + closers
+
+
 def parse_json_output(raw: str, expect: str = "object") -> Any:
     """
     Parse `raw` as JSON, tolerating the chatter instruct models add around it.
 
-    Tries a direct `json.loads` first, then falls back to regex-extracting the
-    outermost object (`{...}`) or array (`[...]`). Raises ValueError if neither
-    strategy yields valid JSON.
+    Candidates are tried in order: the whole completion, the outermost object
+    (`{...}`) or array (`[...]`) found in it, and finally everything from the
+    first opening bracket onwards (which is all that survives when the model
+    ran out of tokens before closing the structure). Each candidate is parsed
+    directly, then retried with control characters escaped, then with a
+    truncated tail repaired. Raises ValueError if nothing yields valid JSON.
     """
     cleaned = _strip_code_fences(raw)
-
-    try:
-        return json.loads(cleaned)
-    except json.JSONDecodeError:
-        pass
 
     patterns = (
         [_JSON_ARRAY_RE, _JSON_OBJECT_RE] if expect == "array" else [_JSON_OBJECT_RE, _JSON_ARRAY_RE]
     )
+    candidates = [cleaned]
     for pattern in patterns:
         match = pattern.search(cleaned)
-        if not match:
-            continue
-        try:
-            return json.loads(match.group(0))
-        except json.JSONDecodeError:
-            continue
+        if match:
+            candidates.append(match.group(0))
+
+    # Truncated output has no closing bracket, so the patterns above miss it;
+    # fall back to the text from the first opening bracket to the end.
+    opener = min(
+        (pos for pos in (cleaned.find("["), cleaned.find("{")) if pos != -1),
+        default=-1,
+    )
+    if opener > 0:
+        candidates.append(cleaned[opener:])
+
+    wanted = list if expect == "array" else dict
+    loose: Any = None  # parsed, but not the shape the caller asked for
+
+    for candidate in candidates:
+        escaped = _escape_control_chars_in_strings(candidate)
+        attempts = [candidate, escaped]
+        repaired = _close_truncated_json(escaped)
+        if repaired:
+            attempts.append(repaired)
+
+        for attempt in attempts:
+            try:
+                parsed = json.loads(attempt)
+            except json.JSONDecodeError:
+                continue
+            # A greedy `{...}` match can pull a single element out of a
+            # truncated array, so prefer a candidate of the expected shape and
+            # keep looking before settling for anything else.
+            if isinstance(parsed, wanted):
+                return parsed
+            if loose is None:
+                loose = parsed
+
+    if loose is not None:
+        return loose
 
     raise ValueError("Model output did not contain valid JSON.")
 
@@ -270,7 +382,8 @@ def _transform_rap(raw: str) -> dict:
 
 async def rap_node(state: TutorState) -> dict:
     """Generate a two-sided educational rap battle about the concept."""
-    return await _run_mode(state, "rap", build_rap_prompt, _transform_rap, max_new_tokens=600)
+    # Two personas x 4 bars plus any preamble the model adds runs past 600.
+    return await _run_mode(state, "rap", build_rap_prompt, _transform_rap, max_new_tokens=900)
 
 
 NODES = {

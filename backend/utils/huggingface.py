@@ -15,10 +15,15 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_HF_API_URL = (
-    "https://api-inference.huggingface.co/models/mistralai/Mistral-7B-Instruct-v0.3"
-)
-REQUEST_TIMEOUT_SECONDS = 10.0
+# api-inference.huggingface.co has been retired and the hf-inference provider no
+# longer serves text-generation models, so we talk to the router's
+# OpenAI-compatible chat-completions endpoint instead.
+DEFAULT_HF_API_URL = "https://router.huggingface.co/v1/chat/completions"
+DEFAULT_HF_MODEL = "meta-llama/Llama-3.1-8B-Instruct"
+
+# The longest prompt (rap, 600 tokens) needs more headroom than the 10s the
+# legacy inference API used to need.
+REQUEST_TIMEOUT_SECONDS = 45.0
 
 # Shared client, created lazily on first use and closed on app shutdown so that
 # connections are pooled across requests instead of re-dialing HF every time.
@@ -32,6 +37,11 @@ class HuggingFaceError(RuntimeError):
 def get_api_url() -> str:
     """Return the configured HF endpoint (read at call time so .env reloads apply)."""
     return os.getenv("HF_API_URL", DEFAULT_HF_API_URL)
+
+
+def get_model() -> str:
+    """Return the model id to send to the router."""
+    return os.getenv("HF_MODEL", DEFAULT_HF_MODEL)
 
 
 def get_api_key() -> str:
@@ -65,9 +75,23 @@ def _extract_generated_text(payload: Any) -> str:
     """
     Pull the generated string out of an HF response body.
 
-    HF normally returns `[{"generated_text": "..."}]`, but some deployments return
-    a bare object or a `{"error": "..."}` envelope, so handle each shape.
+    The router's chat-completions endpoint returns
+    `{"choices": [{"message": {"content": "..."}}]}`. The older text-generation
+    shapes (`[{"generated_text": "..."}]`, a bare object, or an `{"error": ...}`
+    envelope) are still handled so a self-hosted endpoint keeps working.
     """
+    if isinstance(payload, dict) and isinstance(payload.get("choices"), list) and payload["choices"]:
+        message = payload["choices"][0].get("message") or {}
+        content = message.get("content")
+        if content:
+            return str(content)
+        # Reasoning models put their output in `reasoning_content` and leave
+        # `content` null when they hit the token cap — that is unusable here.
+        if message.get("reasoning_content"):
+            raise HuggingFaceError(
+                "Model returned only reasoning tokens; pick a non-reasoning instruct model."
+            )
+
     if isinstance(payload, list) and payload:
         first = payload[0]
         if isinstance(first, dict) and "generated_text" in first:
@@ -102,14 +126,10 @@ async def query_huggingface(
         "Content-Type": "application/json",
     }
     payload = {
-        "inputs": prompt,
-        "parameters": {
-            "max_new_tokens": max_new_tokens,
-            "temperature": temperature,
-            "return_full_text": False,
-        },
-        # Ask HF to block while a cold model loads rather than 503-ing immediately.
-        "options": {"wait_for_model": True},
+        "model": get_model(),
+        "messages": [{"role": "user", "content": prompt}],
+        "max_tokens": max_new_tokens,
+        "temperature": temperature,
     }
 
     client = await get_client()

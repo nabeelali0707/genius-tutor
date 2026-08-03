@@ -1,0 +1,89 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+
+  body {
+    @apply bg-base text-primary font-sans text-body antialiased;
+  }
+
+  /* Focus is shown as a 1px border colour change on controls (see @layer
+     components). Keyboard users still get a visible ring on anything that
+     doesn't define its own focus treatment. */
+  :focus-visible {
+    outline: 1px solid theme('colors.accent.hover');
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: theme('colors.accent.DEFAULT');
+    color: #fff;
+  }
+
+  /* Scrollbars kept in-palette so overflowing panels don't break the theme. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: theme('colors.line') transparent;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: theme('colors.line');
+    border-radius: 999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: theme('colors.accent.hover');
+  }
+}
+
+@layer components {
+  /* Shared surface for cards and panels. */
+  .card {
+    @apply rounded-card border border-line bg-surface shadow-card;
+  }
+
+  /* Muted icon/text button used by the header, toolbars and the copy action. */
+  .control {
+    @apply inline-flex items-center justify-center gap-2 rounded-control border border-line
+           bg-transparent text-secondary transition-colors duration-150 ease-out
+           hover:bg-elevated hover:text-primary
+           disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent
+           disabled:hover:text-secondary;
+  }
+
+  /* Skeleton fill: #1f1f22 blocks with a slow #131316 sweep passing through, so
+     the placeholder stays legible against the #131316 card it sits on. */
+  .skeleton {
+    @apply animate-shimmer rounded;
+    background-image: linear-gradient(
+      90deg,
+      theme('colors.elevated') 0%,
+      theme('colors.surface') 50%,
+      theme('colors.elevated') 100%
+    );
+    background-size: 200% 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
