@@ -7,14 +7,18 @@ Keeping prompts isolated makes them easy to tweak without touching graph logic.
 """
 
 from .eli5 import build_eli5_prompt
+from .feynman import build_feynman_prompt
 from .mindmap import build_mindmap_prompt
 from .socratic import build_socratic_prompt
+from .socratic_continue import build_socratic_continue_prompt
 from .rap import build_rap_prompt
 
 __all__ = [
     "build_eli5_prompt",
+    "build_feynman_prompt",
     "build_mindmap_prompt",
     "build_socratic_prompt",
+    "build_socratic_continue_prompt",
     "build_rap_prompt",
     "PROMPT_BUILDERS",
 ]

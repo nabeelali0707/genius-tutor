@@ -1,16 +1,23 @@
-"""Socratic prompt: ask the model for a JSON array of teacher/student messages."""
-
-SOCRATIC_TEMPLATE = (
-    "Create a Socratic dialogue between a teacher and a student exploring the given "
-    "concept. The teacher guides the student to the answer by asking questions. "
-    "Output ONLY a valid JSON array of message objects: "
-    '[{{"role": "teacher", "content": "..."}}, {{"role": "student", "content": "..."}}]. '
-    "Maximum 6 messages. Make sure the JSON is valid, no extra text.\n\n"
-    "Concept: {text}\n\n"
-    "JSON:"
-)
+"""Socratic prompt: a rigorous debate between Socrates and Theaetetus."""
 
 
-def build_socratic_prompt(text: str) -> str:
-    """Return the Socratic dialogue instruction string for `text`."""
-    return SOCRATIC_TEMPLATE.format(text=text.strip())
+def build_socratic_prompt(concept: str) -> str:
+    return f"""You are simulating a deep, intellectual dialogue between two brilliant minds: Socrates (the relentless questioner) and Theaetetus (a sharp, honest student). They are exploring the following concept:
+
+CONCEPT: {concept}
+
+RULES:
+- The dialogue is a genuine exchange of ideas, not a teacher-pupil lecture. Both speakers actively reason, challenge, and sometimes change their minds.
+- If one speaker presents a flawed argument, the other points it out respectfully, and the first speaker **admits the error** and revises their thinking. E.g., "You're right. I hadn't considered that. Let me rephrase…"
+- The tone is curious, rigorous, and warm—like two philosophers who love truth more than being right.
+- Each message should be 2-4 sentences of substantive reasoning, not just questions or one-liners.
+- Produce exactly 8 messages (4 from Socrates, 4 from Theaetetus, alternating), starting with Socrates.
+
+OUTPUT: A JSON array of message objects. Do not include any text outside the JSON.
+Format:
+[
+  {{"role": "socrates", "content": "..."}},
+  {{"role": "theaetetus", "content": "..."}},
+  ...
+]
+"""

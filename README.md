@@ -23,8 +23,9 @@
 | :--- | :--- | :--- |
 | **💡 ELI5** | Card view with analogy badge | High-level plain English explanation paired with a real-world analogy suitable for a 5-year-old. |
 | **🗺️ Mind Map** | Interactive Mermaid.js diagram | Structured visual breakdown of subtopics and bullet points with zoom, pan, and PNG export support. |
-| **💬 Socratic** | Chat bubble conversation | Interactive teacher-student Q&A dialogue unpacking the core concept step-by-step. |
+| **💬 Socratic** | Chat bubble conversation | An 8-message debate between Socrates and Theaetetus who challenge each other and concede when wrong — extendable 6 messages at a time via **Continue the debate**. |
 | **🎤 Rap Battle** | Dual-column lyrics card | A two-sided educational rap battle between distinct personas debating trade-offs or key mechanisms. |
+| **🎯 Feynman Check** | Score ring + feedback cards | The reverse mode: *you* explain the concept, and the model grades it — score out of 100, what you got right, what's missing, and one follow-up question aimed at the weakest point. |
 
 ---
 
@@ -137,7 +138,20 @@ Transforms input text into the specified learning mode.
   "mode": "eli5"
 }
 ```
-*Supported `mode` values:* `"eli5"`, `"mindmap"`, `"socratic"`, `"rap"`.
+*Supported `mode` values:* `"eli5"`, `"mindmap"`, `"socratic"`, `"rap"`, `"feynman"`.
+
+`mode: "feynman"` additionally requires `user_explanation` — the student's own words, which
+`text` is graded against:
+
+```json
+{
+  "text": "Blockchain sharding",
+  "mode": "feynman",
+  "user_explanation": "Sharding cuts the chain into pieces so more transactions fit at once.",
+}
+```
+
+It responds with `{ "score": 0-100, "correct_points": [...], "gaps": [...], "follow_up_question": "..." }`.
 
 #### Response Example (`mode: "eli5"`)
 ```json
@@ -150,6 +164,25 @@ Transforms input text into the specified learning mode.
   "fallback_used": false
 }
 ```
+
+### `POST /transform/continue`
+Extends an in-progress Socratic dialogue by 6 more messages (the **Continue the debate** button).
+
+#### Request Body
+```json
+{
+  "concept": "Whether artificial intelligence can truly understand meaning",
+  "existing_dialogue": [
+    { "role": "socrates", "content": "..." },
+    { "role": "theaetetus", "content": "..." }
+  ]
+}
+```
+
+The response uses the same envelope as `/transform`, and `data.dialogue` holds the **full**
+conversation (existing turns plus the new ones), so the client replaces its state wholesale.
+If generation fails, the dialogue comes back unchanged with `"fallback_used": true` rather
+than splicing unrelated cached turns into a live debate.
 
 ### `GET /health`
 Liveness probe returning `{"status": "ok"}`.

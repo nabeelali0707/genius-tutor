@@ -1,0 +1,14 @@
+{
+    "score": 68,
+    "correct_points": [
+        "You correctly identified that sharding splits the blockchain into smaller pieces.",
+        "You mentioned that it improves scalability.",
+        "You recognised that the shards process transactions at the same time rather than one after another."
+    ],
+    "gaps": [
+        "You didn't explain how cross-shard communication works.",
+        "You didn't mention the security trade-off (fewer nodes per shard).",
+        "The explanation treats 'faster' as one idea — it is worth separating throughput from the time a single transaction takes."
+    ],
+    "follow_up_question": "If each shard has fewer nodes, how might an attacker try to exploit that, and what can the system do to protect itself?"
+}

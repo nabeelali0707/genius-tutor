@@ -18,6 +18,7 @@ from typing import Any, Callable, Optional
 
 from models.schemas import (
     Eli5Data,
+    FeynmanResult,
     MindMapData,
     RapData,
     SocraticData,
@@ -25,8 +26,10 @@ from models.schemas import (
 )
 from prompts import (
     build_eli5_prompt,
+    build_feynman_prompt,
     build_mindmap_prompt,
     build_rap_prompt,
+    build_socratic_continue_prompt,
     build_socratic_prompt,
 )
 from utils.fallback import get_fallback, is_demo_mode
@@ -343,25 +346,136 @@ async def mindmap_node(state: TutorState) -> dict:
 # --------------------------------------------------------------------------- #
 # Socratic dialogue
 # --------------------------------------------------------------------------- #
-def _transform_socratic(raw: str) -> dict:
-    """Parse and validate the teacher/student dialogue array."""
-    parsed = parse_json_output(raw, expect="array")
+# The dialogue is between Socrates and Theaetetus, but models reach for the
+# teacher/student vocabulary of the older prompt (and for "human"/"assistant"),
+# so map everything onto the two canonical speakers.
+_ROLE_ALIASES = {
+    "socrates": "socrates",
+    "socratic": "socrates",
+    "teacher": "socrates",
+    "questioner": "socrates",
+    "theaetetus": "theaetetus",
+    "theatetus": "theaetetus",  # a common misspelling from the model
+    "student": "theaetetus",
+    "pupil": "theaetetus",
+}
 
-    # Accept both a bare array and a {"dialogue": [...]} wrapper.
-    if isinstance(parsed, dict):
-        parsed = parsed.get("dialogue", parsed.get("messages"))
-    if not isinstance(parsed, list) or not parsed:
+# 8 messages for the opening dialogue, 6 for each continuation.
+INITIAL_DIALOGUE_MESSAGES = 8
+CONTINUE_DIALOGUE_MESSAGES = 6
+
+
+def _normalise_dialogue(messages: Any, limit: int, starts_with: str = "socrates") -> list[dict]:
+    """
+    Coerce raw model messages into validated `{role, content}` turns.
+
+    Unknown roles are assigned by alternating from `starts_with`, so a model that
+    invents its own speaker labels still produces a readable two-sided exchange.
+    """
+    if isinstance(messages, dict):
+        messages = messages.get("dialogue") or messages.get("messages")
+    if not isinstance(messages, list) or not messages:
         raise ValueError("Expected a non-empty JSON array of dialogue messages.")
 
-    dialogue = SocraticData.model_validate({"dialogue": parsed[:6]})
-    return dialogue.model_dump()
+    other = "theaetetus" if starts_with == "socrates" else "socrates"
+    turns: list[dict] = []
+
+    for message in messages:
+        if not isinstance(message, dict):
+            continue
+        content = str(message.get("content") or "").strip()
+        if not content:
+            continue
+        role = _ROLE_ALIASES.get(str(message.get("role") or "").strip().lower())
+        if role is None:
+            role = starts_with if len(turns) % 2 == 0 else other
+        turns.append({"role": role, "content": content})
+
+    if not turns:
+        raise ValueError("Dialogue contained no usable messages.")
+
+    return SocraticData.model_validate({"dialogue": turns[:limit]}).model_dump()["dialogue"]
+
+
+def _transform_socratic(raw: str) -> dict:
+    """Parse and validate the opening Socrates/Theaetetus dialogue."""
+    parsed = parse_json_output(raw, expect="array")
+    return {"dialogue": _normalise_dialogue(parsed, INITIAL_DIALOGUE_MESSAGES)}
 
 
 async def socratic_node(state: TutorState) -> dict:
-    """Generate a Socratic teacher/student dialogue about the concept."""
+    """Generate the opening Socrates/Theaetetus debate about the concept."""
+    # 8 substantive messages need far more room than the old 6 one-liners did.
     return await _run_mode(
-        state, "socratic", build_socratic_prompt, _transform_socratic, max_new_tokens=500
+        state, "socratic", build_socratic_prompt, _transform_socratic, max_new_tokens=1500
     )
+
+
+async def socratic_continue_node(state: TutorState) -> dict:
+    """
+    Extend an in-progress Socratic dialogue by another few exchanges.
+
+    Unlike the other nodes this one already holds content the user is looking at,
+    so a failure must not replace it. When generation or parsing fails the
+    existing dialogue is returned untouched with `fallback_used=True`, and the UI
+    reports that it could not be extended — splicing unrelated cached messages
+    into a live debate would be worse than saying nothing new arrived.
+    """
+    input_text = state["input_text"]
+    incoming = state.get("existing_dialogue") or []
+
+    try:
+        # Normalise what the client sent back: an older client may still be using
+        # the teacher/student vocabulary, and those turns have to render on the
+        # right sides alongside the new ones.
+        existing = _normalise_dialogue(incoming, len(incoming))
+    except ValueError:
+        existing = []
+
+    if not existing:
+        # Nothing to continue from — fall back to generating a fresh dialogue.
+        return await socratic_node(state)
+
+    def _unchanged(reason: str) -> dict:
+        logger.warning("[socratic:continue] %s", reason)
+        return {
+            "final_response": {
+                "mode": "socratic",
+                "data": {"dialogue": existing},
+                "fallback_used": True,
+            },
+            "error": reason,
+            "fallback_used": True,
+        }
+
+    if is_demo_mode():
+        return _unchanged("DEMO_MODE is on — the dialogue cannot be extended.")
+
+    try:
+        prompt = build_socratic_continue_prompt(input_text, existing)
+        raw = await query_huggingface(prompt, max_new_tokens=1100)
+    except Exception as exc:  # network, auth, timeout, bad body…
+        return _unchanged(f"LLM call failed: {exc}")
+
+    try:
+        parsed = parse_json_output(raw, expect="array")
+        # Whoever spoke last, the other one opens the continuation.
+        next_speaker = "socrates" if existing[-1].get("role") != "socrates" else "theaetetus"
+        new_turns = _normalise_dialogue(parsed, CONTINUE_DIALOGUE_MESSAGES, starts_with=next_speaker)
+    except Exception as exc:  # invalid JSON, schema mismatch, empty structure…
+        update = _unchanged(f"Could not parse LLM output: {exc}")
+        update["raw_llm_output"] = raw
+        return update
+
+    dialogue = existing + new_turns
+    return {
+        "raw_llm_output": raw,
+        "parsed_output": new_turns,
+        "existing_dialogue": dialogue,
+        "final_response": {"mode": "socratic", "data": {"dialogue": dialogue}, "fallback_used": False},
+        "error": None,
+        "fallback_used": False,
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -386,9 +500,85 @@ async def rap_node(state: TutorState) -> dict:
     return await _run_mode(state, "rap", build_rap_prompt, _transform_rap, max_new_tokens=900)
 
 
+# --------------------------------------------------------------------------- #
+# Feynman Check
+# --------------------------------------------------------------------------- #
+def _transform_feynman(raw: str) -> dict:
+    """Parse and validate the grading object."""
+    parsed = parse_json_output(raw, expect="object")
+
+    # Some models wrap the grading in an envelope; unwrap the obvious ones.
+    if isinstance(parsed, dict) and "score" not in parsed:
+        for key in ("feedback", "evaluation", "result", "assessment"):
+            inner = parsed.get(key)
+            if isinstance(inner, dict) and "score" in inner:
+                parsed = inner
+                break
+
+    if not isinstance(parsed, dict):
+        raise ValueError("Expected a JSON object for the Feynman evaluation.")
+
+    result = FeynmanResult.model_validate(parsed)
+    if not result.follow_up_question.strip():
+        raise ValueError("Evaluation is missing a follow-up question.")
+
+    return result.model_dump()
+
+
+async def feynman_node(state: TutorState) -> dict:
+    """
+    Grade the student's own explanation of the concept.
+
+    Unlike the other nodes this one needs two inputs — the concept and the
+    student's attempt at explaining it — so a missing explanation short-circuits
+    straight to the cached response rather than asking the model to grade nothing.
+    """
+    input_text = (state.get("input_text") or "").strip()
+    user_explanation = (state.get("user_explanation") or "").strip()
+
+    def _cached(update: dict) -> dict:
+        """Mirror the cached payload into `feynman_result` so state stays coherent."""
+        update["feynman_result"] = update["final_response"]["data"]
+        return update
+
+    if not input_text or not user_explanation:
+        return _cached(
+            _fallback_state("feynman", input_text, "No explanation was submitted to evaluate.")
+        )
+
+    if is_demo_mode():
+        return _cached(_demo_state("feynman", input_text))
+
+    try:
+        prompt = build_feynman_prompt(input_text, user_explanation)
+        raw = await query_huggingface(prompt, max_new_tokens=700)
+    except Exception as exc:  # network, auth, timeout, bad body…
+        return _cached(_fallback_state("feynman", input_text, f"LLM call failed: {exc}"))
+
+    try:
+        data = _transform_feynman(raw)
+    except Exception as exc:  # invalid JSON, schema mismatch, unusable score…
+        update = _cached(
+            _fallback_state("feynman", input_text, f"Could not parse LLM output: {exc}")
+        )
+        update["raw_llm_output"] = raw
+        return update
+
+    return {
+        "raw_llm_output": raw,
+        "parsed_output": data,
+        "feynman_result": data,
+        "final_response": {"mode": "feynman", "data": data, "fallback_used": False},
+        "error": None,
+        "fallback_used": False,
+    }
+
+
 NODES = {
     "eli5": eli5_node,
+    "feynman": feynman_node,
     "mindmap": mindmap_node,
     "socratic": socratic_node,
+    "socratic_continue": socratic_continue_node,
     "rap": rap_node,
 }

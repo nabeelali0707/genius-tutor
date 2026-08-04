@@ -7,12 +7,12 @@ Covers three things:
   3. `json_to_mermaid`, which turns a validated mind map into Mermaid.js syntax.
 """
 
-from typing import Any, Literal, Union
+from typing import Any, Literal, Optional, Union
 
 from pydantic import BaseModel, Field, field_validator
 
 # Modes supported by the app. Kept as a Literal so FastAPI rejects unknown modes with 422.
-Mode = Literal["eli5", "mindmap", "socratic", "rap"]
+Mode = Literal["eli5", "mindmap", "socratic", "rap", "feynman"]
 
 MAX_WORDS = 500
 
@@ -25,6 +25,10 @@ class TransformRequest(BaseModel):
 
     text: str = Field(..., min_length=1, description="The concept to transform (max 500 words).")
     mode: Mode = Field(..., description="Which learning format to generate.")
+    user_explanation: Optional[str] = Field(
+        None,
+        description="For mode=feynman: the student's own explanation of `text` (max 500 words).",
+    )
 
     @field_validator("text")
     @classmethod
@@ -35,6 +39,61 @@ class TransformRequest(BaseModel):
         word_count = len(stripped.split())
         if word_count > MAX_WORDS:
             raise ValueError(f"text must be at most {MAX_WORDS} words (got {word_count})")
+        return stripped
+
+    @field_validator("user_explanation")
+    @classmethod
+    def _explanation_within_limit(cls, value: Optional[str]) -> Optional[str]:
+        """
+        Bound the explanation the same way as `text`.
+
+        An empty explanation is left as None rather than rejected: the feynman
+        node handles that case by serving the cached response, which keeps the
+        endpoint's "never fail the caller" contract intact.
+        """
+        if value is None:
+            return None
+        stripped = value.strip()
+        if not stripped:
+            return None
+        word_count = len(stripped.split())
+        if word_count > MAX_WORDS:
+            raise ValueError(
+                f"user_explanation must be at most {MAX_WORDS} words (got {word_count})"
+            )
+        return stripped
+
+
+class DialogueTurn(BaseModel):
+    """
+    One turn as sent *back* by a client continuing a dialogue.
+
+    Deliberately looser than `DialogueMessage`: the role is a plain string so an
+    older client (or a hand-rolled curl) using the previous teacher/student
+    vocabulary is normalised server-side rather than rejected with a 422.
+    """
+
+    role: str = Field(..., min_length=1)
+    content: str = Field(..., min_length=1)
+
+
+class ContinueRequest(BaseModel):
+    """Body of POST /transform/continue."""
+
+    concept: str = Field(..., min_length=1, description="The concept under discussion.")
+    existing_dialogue: list[DialogueTurn] = Field(
+        ..., min_length=1, description="The dialogue so far, oldest turn first."
+    )
+
+    @field_validator("concept")
+    @classmethod
+    def _not_blank_and_within_limit(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("concept must not be empty")
+        word_count = len(stripped.split())
+        if word_count > MAX_WORDS:
+            raise ValueError(f"concept must be at most {MAX_WORDS} words (got {word_count})")
         return stripped
 
 
@@ -86,7 +145,7 @@ class MindMapResponseData(BaseModel):
 class DialogueMessage(BaseModel):
     """A single turn in the Socratic dialogue."""
 
-    role: Literal["teacher", "student"]
+    role: Literal["socrates", "theaetetus"]
     content: str
 
 
@@ -94,6 +153,62 @@ class SocraticData(BaseModel):
     """Final `data` payload for mode=socratic."""
 
     dialogue: list[DialogueMessage]
+
+
+class FeynmanResult(BaseModel):
+    """Final `data` payload for mode=feynman — the grading of a student's explanation."""
+
+    score: int = Field(..., ge=0, le=100)
+    correct_points: list[str] = Field(default_factory=list)
+    gaps: list[str] = Field(default_factory=list)
+    follow_up_question: str
+
+    @field_validator("score", mode="before")
+    @classmethod
+    def _coerce_score(cls, value: Any) -> int:
+        """
+        Accept the shapes models actually emit for a 0-100 score.
+
+        Floats ("87.5"), stringified numbers, and "8/10"-style fractions all turn
+        up; anything out of range is clamped rather than rejected, since a
+        slightly odd score is far better than discarding a good critique.
+        """
+        if isinstance(value, str):
+            cleaned = value.strip().replace("%", "")
+            if "/" in cleaned:  # e.g. "8/10" or "85/100"
+                numerator, _, denominator = cleaned.partition("/")
+                try:
+                    ratio = float(numerator) / float(denominator)
+                except (ValueError, ZeroDivisionError):
+                    raise ValueError(f"Unparseable score: {value!r}") from None
+                return max(0, min(100, round(ratio * 100)))
+            value = cleaned
+
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            raise ValueError(f"Unparseable score: {value!r}") from None
+
+        # A model asked for 0-100 sometimes answers on a 0-1 or 0-10 scale.
+        if 0 < number <= 1:
+            number *= 100
+        elif 1 < number <= 10 and float(number).is_integer():
+            number *= 10
+
+        return max(0, min(100, round(number)))
+
+    @field_validator("correct_points", "gaps", mode="before")
+    @classmethod
+    def _coerce_list(cls, value: Any) -> list[str]:
+        """Tolerate a bare string where a list of points was requested."""
+        if value is None:
+            return []
+        if isinstance(value, str):
+            stripped = value.strip()
+            return [stripped] if stripped else []
+        if isinstance(value, list):
+            return [str(item).strip() for item in value if str(item).strip()]
+        return [str(value)]
 
 
 class RapVerse(BaseModel):

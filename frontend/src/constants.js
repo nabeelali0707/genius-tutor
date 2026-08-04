@@ -1,4 +1,4 @@
-import { Baby, GitBranch, MessageSquare, Music } from 'lucide-react'
+import { Baby, GitBranch, MessageSquare, Music, UserCheck } from 'lucide-react'
 
 /** Hard limit enforced by the backend (`TransformRequest.text`). */
 export const MAX_WORDS = 500
@@ -12,7 +12,15 @@ export const MODES = [
   { id: 'mindmap', label: 'Mind Map', icon: GitBranch, title: 'Mind Map' },
   { id: 'socratic', label: 'Socratic', icon: MessageSquare, title: 'Socratic Dialogue' },
   { id: 'rap', label: 'Rap Battle', icon: Music, title: 'Rap Battle' },
+  { id: 'feynman', label: 'Feynman', icon: UserCheck, title: 'Feynman Check' },
 ]
+
+/**
+ * Modes that ask the user for something before they run. These do not fire a
+ * request the moment their button is clicked — the mode's own component owns
+ * the extra input and submits it.
+ */
+export const INTERACTIVE_MODES = new Set(['feynman'])
 
 export const MODE_TITLES = Object.fromEntries(MODES.map((m) => [m.id, m.title]))
 

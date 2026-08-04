@@ -16,17 +16,23 @@ const NETWORK_ERROR = 'Could not reach the server. Is the backend running on ' +
  * POST /transform
  *
  * @param {string} text   The concept to transform.
- * @param {string} mode   One of: eli5 | mindmap | socratic | rap.
+ * @param {string} mode   One of: eli5 | mindmap | socratic | rap | feynman.
  * @param {AbortSignal} [signal]  Aborts an in-flight request when the user picks another mode.
+ * @param {{userExplanation?: string}} [options]  `userExplanation` is required by mode=feynman.
  * @returns {Promise<{mode?: string, data?: object, error?: string, fallback_used?: boolean}>}
  */
-export async function transform(text, mode, signal) {
+export async function transform(text, mode, signal, { userExplanation } = {}) {
   let response
   try {
     response = await fetch(`${API_BASE}/transform`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, mode }),
+      body: JSON.stringify({
+        text,
+        mode,
+        // Only mode=feynman carries a second input; omit it everywhere else.
+        ...(userExplanation ? { user_explanation: userExplanation } : {}),
+      }),
       signal,
     })
   } catch (err) {
@@ -38,6 +44,43 @@ export async function transform(text, mode, signal) {
   if (response.status === 422) {
     const body = await response.json().catch(() => null)
     throw new Error(firstValidationMessage(body) || 'That input was rejected by the server.')
+  }
+
+  if (!response.ok) {
+    throw new Error(`Server responded with ${response.status}. Please try again.`)
+  }
+
+  return response.json()
+}
+
+/**
+ * POST /transform/continue
+ *
+ * Extends an in-progress Socratic dialogue. The response carries the *whole*
+ * conversation (existing turns plus the new ones), so the caller replaces its
+ * dialogue state rather than appending the payload verbatim.
+ *
+ * @param {string} concept  The concept the debate is about.
+ * @param {Array<{role: string, content: string}>} existingDialogue  Turns so far.
+ * @param {AbortSignal} [signal]
+ */
+export async function continueDialogue(concept, existingDialogue, signal) {
+  let response
+  try {
+    response = await fetch(`${API_BASE}/transform/continue`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ concept, existing_dialogue: existingDialogue }),
+      signal,
+    })
+  } catch (err) {
+    if (err.name === 'AbortError') throw err
+    throw new Error(NETWORK_ERROR)
+  }
+
+  if (response.status === 422) {
+    const body = await response.json().catch(() => null)
+    throw new Error(firstValidationMessage(body) || 'That dialogue was rejected by the server.')
   }
 
   if (!response.ok) {

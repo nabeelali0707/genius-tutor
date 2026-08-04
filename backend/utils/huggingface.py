@@ -21,9 +21,11 @@ logger = logging.getLogger(__name__)
 DEFAULT_HF_API_URL = "https://router.huggingface.co/v1/chat/completions"
 DEFAULT_HF_MODEL = "meta-llama/Llama-3.1-8B-Instruct"
 
-# The longest prompt (rap, 600 tokens) needs more headroom than the 10s the
-# legacy inference API used to need.
-REQUEST_TIMEOUT_SECONDS = 45.0
+# The longest generations (the 8-message Socratic debate at 1500 tokens, the rap
+# battle at 900) routinely run past 45s on a loaded provider, and a timeout
+# throws away a good answer. Failures still fall back, so this only bounds the
+# wait rather than changing behaviour.
+REQUEST_TIMEOUT_SECONDS = 90.0
 
 # Shared client, created lazily on first use and closed on app shutdown so that
 # connections are pooled across requests instead of re-dialing HF every time.

@@ -22,7 +22,7 @@ load_dotenv()
 
 from graph.router import tutor_graph  # noqa: E402
 from graph.state import build_initial_state  # noqa: E402
-from models.schemas import TransformRequest  # noqa: E402
+from models.schemas import ContinueRequest, TransformRequest  # noqa: E402
 from utils.fallback import get_fallback, is_demo_mode, load_fallbacks  # noqa: E402
 from utils.huggingface import close_client, is_configured  # noqa: E402
 
@@ -86,7 +86,9 @@ async def transform(request: TransformRequest) -> JSONResponse:
     up — in which case it returns the cached payload directly, and only emits
     the error envelope if even that is unavailable.
     """
-    state = build_initial_state(request.text, request.mode)
+    state = build_initial_state(
+        request.text, request.mode, user_explanation=request.user_explanation
+    )
 
     try:
         result = await tutor_graph.ainvoke(state)
@@ -106,6 +108,44 @@ async def transform(request: TransformRequest) -> JSONResponse:
 
     if final.get("fallback_used"):
         logger.info("mode=%s served from fallback cache", request.mode)
+
+    return JSONResponse(status_code=200, content=final)
+
+
+@app.post("/transform/continue")
+async def transform_continue(request: ContinueRequest) -> JSONResponse:
+    """
+    Extend an in-progress Socratic dialogue with a few more exchanges.
+
+    The body carries the concept and every turn so far; a non-empty
+    `existing_dialogue` is what routes the graph to `socratic_continue_node`.
+    The response is the same envelope as /transform, with `data.dialogue`
+    holding the *full* conversation (existing turns plus the new ones), so the
+    client can replace its state wholesale.
+
+    Like /transform this never fails the caller: if the model or the parser
+    falls over, the dialogue comes back unchanged with `fallback_used: true`.
+    """
+    existing = [turn.model_dump() for turn in request.existing_dialogue]
+    state = build_initial_state(request.concept, "socratic", existing_dialogue=existing)
+
+    try:
+        result = await tutor_graph.ainvoke(state)
+        final = result.get("final_response")
+    except Exception:  # graph-level failure — should not happen
+        logger.exception("Graph execution failed while continuing a dialogue")
+        final = None
+
+    if not final or not final.get("data"):
+        # Hand back what the client already had rather than dropping the thread.
+        final = {
+            "mode": "socratic",
+            "data": {"dialogue": existing},
+            "fallback_used": True,
+        }
+
+    if final.get("fallback_used"):
+        logger.info("mode=socratic continuation could not be generated")
 
     return JSONResponse(status_code=200, content=final)
 

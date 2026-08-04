@@ -13,7 +13,9 @@ import { MODES } from '../constants'
 export default function ModeSelector({ active, onSelect, disabled, loading }) {
   return (
     <section aria-label="Transformation mode">
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="group">
+      {/* Five modes: a 2-column grid on phones (the last button spans the row)
+          and one equal-width row from 640px up. */}
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-5" role="group">
         {MODES.map(({ id, label, icon: Icon, title }) => {
           const isActive = active === id
           return (
@@ -29,6 +31,7 @@ export default function ModeSelector({ active, onSelect, disabled, loading }) {
                 'flex h-10 w-full items-center justify-center gap-2 rounded-control border',
                 'text-caption font-medium transition-colors duration-150 ease-out',
                 'disabled:cursor-not-allowed disabled:opacity-40',
+                'last:col-span-2 sm:last:col-span-1',
                 isActive
                   ? 'border-accent bg-accent text-white'
                   : 'border-line bg-transparent text-secondary hover:bg-elevated hover:text-primary disabled:hover:bg-transparent disabled:hover:text-secondary',

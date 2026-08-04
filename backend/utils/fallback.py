@@ -20,7 +20,7 @@ from typing import Any, Optional
 logger = logging.getLogger(__name__)
 
 FALLBACKS_DIR = Path(__file__).resolve().parent.parent / "fallbacks"
-SUPPORTED_MODES = ("eli5", "mindmap", "socratic", "rap")
+SUPPORTED_MODES = ("eli5", "mindmap", "socratic", "rap", "feynman")
 
 # The canonical demo concept these cached responses were generated from.
 DEMO_INPUT = (
@@ -51,13 +51,30 @@ _HARDCODED_FALLBACKS: dict[str, dict[str, Any]] = {
     },
     "socratic": {
         "dialogue": [
-            {"role": "teacher", "content": "What happens when a single road gets too crowded with cars?"},
-            {"role": "student", "content": "Traffic jams. Things slow down."},
-            {"role": "teacher", "content": "Exactly. Now imagine a blockchain as that road, and transactions as cars. How could we reduce the jam?"},
-            {"role": "student", "content": "Maybe build more roads?"},
-            {"role": "teacher", "content": "That's exactly what sharding does. It splits the blockchain into many 'shards', each like a separate lane. Can you see why that helps?"},
-            {"role": "student", "content": "Yes! More lanes mean more cars can go at the same time without waiting."},
+            {"role": "socrates", "content": "You tell me that sharding makes a blockchain faster. But a single shard confirms a transaction no more quickly than the old chain did. So what exactly has improved?"},
+            {"role": "theaetetus", "content": "Throughput, not latency. Many shards work in parallel, so the network handles more transactions per second even though any one transaction waits about as long as before."},
+            {"role": "socrates", "content": "Then why not simply enlarge each block? The chain stays whole, the design stays simple, and throughput rises all the same."},
+            {"role": "theaetetus", "content": "Because bigger blocks push the cost of participation onto every node, until only well-funded operators can afford to verify. Sharding lets a node validate one shard rather than the whole world."},
+            {"role": "socrates", "content": "You are right, and I spoke too quickly. I was measuring throughput and ignoring who is left able to verify — which is the very thing that makes the chain trustworthy."},
+            {"role": "theaetetus", "content": "Though I should concede something in return: each shard is guarded by a fraction of the total stake, so an attacker needs far less to overwhelm one shard than the old chain."},
+            {"role": "socrates", "content": "Then the design must borrow security back from the whole. If validators are shuffled unpredictably between shards, an attacker cannot camp where they intend to strike."},
+            {"role": "theaetetus", "content": "Which moves much of the difficulty into the shuffling and into cross-shard communication. We have not abolished the trade-off, Socrates — we have exchanged a limit we understood for a complexity we understand less."},
         ]
+    },
+    "feynman": {
+        "score": 68,
+        "correct_points": [
+            "You correctly identified that sharding splits the blockchain into smaller pieces.",
+            "You mentioned that it improves scalability.",
+        ],
+        "gaps": [
+            "You didn't explain how cross-shard communication works.",
+            "You didn't mention the security trade-off (fewer nodes per shard).",
+        ],
+        "follow_up_question": (
+            "If each shard has fewer nodes, how might an attacker try to exploit that, "
+            "and what can the system do to protect itself?"
+        ),
     },
     "rap": {
         "verses": [
